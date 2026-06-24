@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>The Medicine Label Matcher</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Nunito', sans-serif;
+            background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%);
+            touch-action: manipulation;
+            overflow: hidden;
+            user-select: none;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+
+        .font-display {
+            font-family: 'Fredoka', sans-serif;
+        }
+
+        /* --- STREAMING_CHUNK: Layout & UI Elements --- */
+        
+        .scenario-card {
+            background-color: white;
+            border-radius: 1.5rem;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+            border: 4px solid #cbd5e1; /* slate-300 */
+            transition: all 0.3s ease;
+            position: relative;
+            z-index: 10;
+        }
+
+        .scenario-card.success {
+            border-color: #34d399; /* emerald-400 */
+            box-shadow: 0 0 30px rgba(52, 211, 153, 0.4);
+            background-color: #f0fdf4; /* emerald-50 */
+        }
+
+        .sentence-blank {
+            display: inline-block;
+            min-width: 80px;
+            border-bottom: 3px solid #94a3b8;
+            margin: 0 4px;
+            text-align: center;
+            color: #3b82f6; /* blue-500 */
+            font-weight: 800;
+            transition: all 0.3s;
+        }
+
+        .scenario-card.success .sentence-blank {
+            border-bottom-color: transparent;
+            color: #10b981; /* emerald-500 */
+        }
+
+        /* The Avatar / Icon */
+        .scenario-icon {
+            font-size: 5rem;
+            filter: drop-shadow(0 4px 6px rgba(0,0,0,0.1));
+            transition: transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+
+        .scenario-card.success .scenario-icon {
+            transform: scale(1.1) rotate(5deg);
+        }
+
+        /* Glowing Shield Aura */
+        @keyframes shield-glow {
+            0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.6); }
+            70% { box-shadow: 0 0 0 20px rgba(52, 211, 153, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+        }
+
+        .shield-aura {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 120px;
+            height: 120px;
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(52, 211, 153, 0.2) 0%, transparent 70%);
+            animation: shield-glow 1.5s infinite;
+            opacity: 0;
+            transition: opacity 0.3s;
+            pointer-events: none;
+            z-index: -1;
+        }
+
+        .scenario-card.success .shield-aura {
+            opacity: 1;
+        }
+
+        /* --- STREAMING_CHUNK: Bubble Mechanics --- */
+
+        #bubble-container {
+            position: relative;
+            flex: 1;
+            overflow: hidden;
+            width: 100%;
+        }
+
+        .floating-bubble {
+            position: absolute;
+            background: linear-gradient(135deg, #ffffff, #f1f5f9);
+            border: 3px solid #cbd5e1;
+            border-radius: 9999px;
+            padding: 1rem 2rem;
+            font-size: 1.5rem;
+            font-weight: 800;
+            color: #334155;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), inset -2px -2px 6px rgba(0,0,0,0.05);
+            cursor: pointer;
+            touch-action: manipulation;
+            transform: translateX(-50%); /* Center on left coordinate */
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            /* Transition for dropping off screen when missed/wrong */
+            transition: transform 0.4s cubic-bezier(0.55, 0.085, 0.68, 0.53), opacity 0.2s, background-color 0.2s;
+        }
+
+        .floating-bubble:active {
+            transform: translateX(-50%) scale(0.9);
+        }
+
+        .bubble-dead {
+            transform: translateX(-50%) translateY(100vh) rotate(15deg) !important;
+            opacity: 0.5;
+            pointer-events: none;
+            background: #e2e8f0;
+            border-color: #94a3b8;
+        }
+
+        .bubble-pop {
+            pointer-events: none;
+            opacity: 0;
+            transform: translateX(-50%) scale(1.5) !important;
+            transition: all 0.2s ease-out;
+        }
+
+        /* Error Shake (Screen level) */
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20% { transform: translateX(-5px); }
+            40% { transform: translateX(5px); }
+            60% { transform: translateX(-5px); }
+            80% { transform: translateX(5px); }
+        }
+        .shake-screen {
+            animation: shake 0.4s ease-in-out;
+        }
+
+        /* Particles for Bubble Pop */
+        .particle {
+            position: absolute;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            pointer-events: none;
+            z-index: 40;
+            opacity: 0;
+        }
+
+        @keyframes burst {
+            0% { transform: translate(0, 0) scale(1); opacity: 1; }
+            100% { transform: translate(var(--tx), var(--ty)) scale(0); opacity: 0; }
+        }
+
+    </style>
+</head>
+<body class="p-2 sm:p-4 max-w-xl mx-auto w-full gap-4 relative">
+
+    <!-- Header -->
+    <header class="bg-white/80 backdrop-blur-md rounded-2xl p-4 flex justify-between items-center shadow-sm shrink-0 border border-slate-200 z-20">
+        <div class="flex items-center gap-2 text-sky-600">
+            <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+            <h1 class="font-display font-bold text-xl tracking-wide">Label Matcher</h1>
+        </div>
+        <div class="bg-sky-100 text-sky-700 px-3 py-1.5 rounded-full text-sm font-bold border border-sky-200 shadow-inner" id="progress-tracker">
+            1 / 8
+        </div>
+    </header>
+
+    <!-- Main Scenario Area (Top) -->
+    <main class="w-full shrink-0 z-10 relative">
+        <div id="scenario-card" class="scenario-card p-6 sm:p-8 flex flex-col items-center text-center">
+            
+            <div class="relative mb-4">
+                <div class="shield-aura"></div>
+                <div id="scenario-icon" class="scenario-icon">💊</div>
+            </div>
+
+            <p class="text-xs font-bold text-slate-400 uppercase tracking-widest mb-2">Scenario</p>
+            <p id="scenario-text" class="text-lg font-bold text-slate-700 mb-4 bg-slate-50 p-3 rounded-xl border border-slate-100 w-full">
+                Uncle Pete has a bottle of medicine.
+            </p>
+
+            <div class="text-xl sm:text-2xl font-bold text-slate-800 leading-snug">
+                <span id="target-start">He</span>
+                <span id="target-blank" class="sentence-blank"></span>
+                <span id="target-end">keep it in a hot place.</span>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- Floating Bubbles Area (Bottom) -->
+    <div id="bubble-container">
+        <!-- Bubbles injected via JS -->
+    </div>
+
+    <!-- Start / End Overlays -->
+    <div id="overlay" class="absolute inset-0 bg-slate-900/90 z-50 flex flex-col items-center justify-center p-6 backdrop-blur-sm">
+        <div class="bg-white rounded-3xl p-8 max-w-sm w-full text-center shadow-2xl border-4 border-sky-500 transform scale-95 transition-transform duration-300" id="modal-content">
+            <div id="overlay-icon" class="text-7xl mb-4">🩺</div>
+            <h2 id="overlay-title" class="font-display text-3xl font-bold text-slate-800 mb-2">Health & Safety</h2>
+            <p id="overlay-desc" class="text-slate-500 mb-8 font-medium">Read the situation carefully. Tap the correct bubble (should or shouldn't) before it floats away!</p>
+            <button id="btn-start" class="w-full bg-sky-500 hover:bg-sky-400 text-white font-bold py-4 rounded-2xl transition-colors shadow-[0_6px_0_#0284c7] text-lg active:translate-y-1 active:shadow-none uppercase tracking-widest">
+                Start Practice
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // --- GAME DATA ---
+        // Based on "Lesson B: You should go to the hospital" (should/shouldn't practice)
+        const gameData = [
+            {
+                icon: "💊",
+                scenario: "Uncle Pete has a bottle of medicine.",
+                targetStart: "He",
+                targetEnd: "keep it in a hot place.",
+                answer: "shouldn't",
+                distractor: "should"
+            },
+            {
+                icon: "👶",
+                scenario: "Uncle Pete has a bottle of medicine.",
+                targetStart: "He",
+                targetEnd: "keep it away from children.",
+                answer: "should",
+                distractor: "shouldn't"
+            },
+            {
+                icon: "🤕",
+                scenario: "Sue has a bad headache.",
+                targetStart: "She",
+                targetEnd: "listen to loud music.",
+                answer: "shouldn't",
+                distractor: "should"
+            },
+            {
+                icon: "🤢",
+                scenario: "Abel has a stomachache.",
+                targetStart: "He",
+                targetEnd: "take some medicine.",
+                answer: "should",
+                distractor: "shouldn't"
+            },
+            {
+                icon: "🍔",
+                scenario: "Abel has a stomachache.",
+                targetStart: "He",
+                targetEnd: "eat a big lunch.",
+                answer: "shouldn't",
+                distractor: "should"
+            },
+            {
+                icon: "⚽",
+                scenario: "Francine has a sprained ankle.",
+                targetStart: "She",
+                targetEnd: "play soccer.",
+                answer: "shouldn't",
+                distractor: "should"
+            },
+            {
+                icon: "🥵",
+                scenario: "I'm very hot. I don't feel well.",
+                targetStart: "You",
+                targetEnd: "drink a lot of water.",
+                answer: "should",
+                distractor: "shouldn't"
+            },
+            {
+                icon: "☀️",
+                scenario: "I'm very hot. I don't feel well.",
+                targetStart: "You",
+                targetEnd: "stay in the sun.",
+                answer: "shouldn't",
+                distractor: "should"
+            }
+        ];
+
+        // --- STATE ---
+        let currentIndex = 0;
+        let isPlaying = false;
+        let lastSpawnTime = 0;
+        let animationFrameId = null;
+        let activeBubbles = []; // Array of DOM elements and metadata
+        
+        let baseSpeed = 1.0; // Pixels per frame
+        let spawnRate = 2500; // ms between pairs
+
+        // --- DOM ELEMENTS ---
+        const scenarioCard = document.getElementById('scenario-card');
+        const scenarioIcon = document.getElementById('scenario-icon');
+        const scenarioText = document.getElementById('scenario-text');
+        const targetStart = document.getElementById('target-start');
+        const targetEnd = document.getElementById('target-end');
+        const targetBlank = document.getElementById('target-blank');
+        const progressTracker = document.getElementById('progress-tracker');
+        const bubbleContainer = document.getElementById('bubble-container');
+        
+        const overlay = document.getElementById('overlay');
+        const btnStart = document.getElementById('btn-start');
+        const overlayTitle = document.getElementById('overlay-title');
+        const overlayDesc = document.getElementById('overlay-desc');
+        const overlayIcon = document.getElementById('overlay-icon');
+
+        // --- AUDIO SYSTEM ---
+        let audioCtx = null;
+
+        function initAudio() {
+            if (!audioCtx) {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContext();
+            }
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+        }
+
+        function playPopSound() {
+            if (!audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(800, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(1200, audioCtx.currentTime + 0.05);
+            
+            gain.gain.setValueAtTime(0, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.5, audioCtx.currentTime + 0.01);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+            
+            osc.start(audioCtx.currentTime);
+            osc.stop(audioCtx.currentTime + 0.1);
+        }
+
+        function playErrorSound() {
+            if (!audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(80, audioCtx.currentTime + 0.2);
+            
+            gain.gain.setValueAtTime(0, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.3, audioCtx.currentTime + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+            
+            osc.start(audioCtx.currentTime);
+            osc.stop(audioCtx.currentTime + 0.2);
+        }
+
+        function playWinSound() {
+            if (!audioCtx) return;
+            const notes = [523.25, 659.25, 783.99, 1046.50]; 
+            notes.forEach((freq, i) => {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.type = 'triangle';
+                osc.frequency.value = freq;
+                const startTime = audioCtx.currentTime + (i * 0.1);
+                gain.gain.setValueAtTime(0, startTime);
+                gain.gain.linearRampToValueAtTime(0.3, startTime + 0.05);
+                gain.gain.exponentialRampToValueAtTime(0.01, startTime + 0.4);
+                osc.start(startTime);
+                osc.stop(startTime + 0.4);
+            });
+        }
+
+
+        // --- STREAMING_CHUNK: Core Game Loop ---
+
+        function init() {
+            // Shuffle data
+            gameData.sort(() => Math.random() - 0.5);
+            btnStart.addEventListener('click', startGame);
+        }
+
+        function startGame() {
+            initAudio();
+            isPlaying = true;
+            
+            overlay.classList.add('hidden');
+            
+            // Clean up
+            activeBubbles.forEach(b => b.el.remove());
+            activeBubbles = [];
+            
+            loadLevel(currentIndex);
+
+            lastSpawnTime = performance.now();
+            animationFrameId = requestAnimationFrame(gameLoop);
+        }
+
+        function loadLevel(index) {
+            if (index >= gameData.length) {
+                endGame();
+                return;
+            }
+
+            const data = gameData[index];
+            
+            // UI Update
+            progressTracker.innerText = `${index + 1} / ${gameData.length}`;
+            scenarioIcon.innerText = data.icon;
+            scenarioText.innerText = data.scenario;
+            targetStart.innerText = data.targetStart;
+            targetEnd.innerText = data.targetEnd;
+            
+            targetBlank.innerText = '';
+            scenarioCard.classList.remove('success');
+
+            // Spawn first set immediately
+            spawnBubblePair();
+        }
+
+        function gameLoop(timestamp) {
+            if (!isPlaying) return;
+
+            // 1. Spawning
+            if (timestamp - lastSpawnTime > spawnRate) {
+                spawnBubblePair();
+                lastSpawnTime = timestamp;
+            }
+
+            // 2. Movement
+            for (let i = activeBubbles.length - 1; i >= 0; i--) {
+                const bubble = activeBubbles[i];
+                
+                if (bubble.isDead) {
+                    activeBubbles.splice(i, 1);
+                    continue;
+                }
+
+                // Move up
+                bubble.y -= bubble.speed;
+                bubble.el.style.top = `${bubble.y}px`;
+
+                // 3. Cleanup if it hits the top of the container
+                if (bubble.y < -50) {
+                    bubble.el.remove();
+                    activeBubbles.splice(i, 1);
+                    
+                    // If the correct answer escaped, we could penalize, but let's just let it loop for learning
+                }
+            }
+
+            animationFrameId = requestAnimationFrame(gameLoop);
+        }
+
+        function spawnBubblePair() {
+            if (scenarioCard.classList.contains('success')) return; // Don't spawn if already solved
+
+            const containerRect = bubbleContainer.getBoundingClientRect();
+            const startY = containerRect.height + 50; // Start just below container
+
+            const data = gameData[currentIndex];
+
+            // Randomize X positions (Left side / Right side)
+            let x1 = 30; // 30%
+            let x2 = 70; // 70%
+            if (Math.random() > 0.5) {
+                x1 = 70; x2 = 30;
+            }
+
+            createBubble(data.answer, true, startY, x1);
+            createBubble(data.distractor, false, startY + (Math.random() * 40), x2); // Stagger slightly
+        }
+
+        function createBubble(text, isCorrect, startY, xPercent) {
+            const el = document.createElement('div');
+            el.className = 'floating-bubble';
+            el.innerText = text;
+            
+            // X position is percentage-based so it works on all screen widths
+            el.style.left = `${xPercent}%`;
+            el.style.top = `${startY}px`;
+
+            const speedOffset = (Math.random() * 0.5) - 0.25; // slight variance
+
+            const bubbleObj = {
+                el: el,
+                y: startY,
+                speed: baseSpeed + speedOffset,
+                isCorrect: isCorrect,
+                isDead: false
+            };
+
+            // Interaction
+            const handleTap = (e) => {
+                if (bubbleObj.isDead || !isPlaying) return;
+                e.preventDefault(); 
+                initAudio();
+
+                bubbleObj.isDead = true;
+
+                if (isCorrect) {
+                    handleSuccess(bubbleObj, text);
+                } else {
+                    handleError(el);
+                }
+            };
+
+            el.addEventListener('pointerdown', handleTap);
+
+            bubbleContainer.appendChild(el);
+            activeBubbles.push(bubbleObj);
+        }
+
+        // --- STREAMING_CHUNK: Feedback and End Game ---
+
+        function handleSuccess(bubbleObj, text) {
+            playPopSound();
+            
+            // Pop the bubble
+            bubbleObj.el.classList.add('bubble-pop');
+            createBurst(bubbleObj.el);
+            setTimeout(() => bubbleObj.el.remove(), 200);
+
+            // Kill all other active bubbles
+            activeBubbles.forEach(b => {
+                if(b !== bubbleObj) {
+                    b.isDead = true;
+                    b.el.classList.add('bubble-dead');
+                    setTimeout(() => b.el.remove(), 1000);
+                }
+            });
+
+            // Update Card
+            targetBlank.innerText = text;
+            scenarioCard.classList.add('success');
+
+            // Pause game loop logic briefly
+            setTimeout(() => {
+                currentIndex++;
+                loadLevel(currentIndex);
+            }, 2000);
+        }
+
+        function handleError(el) {
+            playErrorSound();
+            
+            document.body.classList.add('shake-screen');
+            setTimeout(() => document.body.classList.remove('shake-screen'), 400);
+            
+            el.classList.add('bubble-dead');
+            setTimeout(() => el.remove(), 1000);
+        }
+
+        function createBurst(sourceEl) {
+            const rect = sourceEl.getBoundingClientRect();
+            const cx = rect.left + rect.width / 2;
+            const cy = rect.top + rect.height / 2;
+
+            for (let i = 0; i < 8; i++) {
+                const p = document.createElement('div');
+                p.className = 'particle';
+                
+                // Color based on success
+                p.style.backgroundColor = '#10b981'; // emerald-500
+                
+                p.style.left = `${cx}px`;
+                p.style.top = `${cy}px`;
+                
+                const angle = Math.random() * Math.PI * 2;
+                const distance = 40 + Math.random() * 60;
+                const tx = Math.cos(angle) * distance;
+                const ty = Math.sin(angle) * distance;
+                
+                p.style.setProperty('--tx', `${tx}px`);
+                p.style.setProperty('--ty', `${ty}px`);
+                p.style.animation = `burst 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards`;
+                
+                document.body.appendChild(p);
+                setTimeout(() => p.remove(), 500);
+            }
+        }
+
+        function endGame() {
+            isPlaying = false;
+            cancelAnimationFrame(animationFrameId);
+            
+            playWinSound();
+
+            overlayTitle.innerText = "Diagnosis Complete!";
+            overlayDesc.innerText = "You successfully prescribed the correct advice for all patients.";
+            overlayIcon.innerText = "🌟";
+            
+            btnStart.innerText = "Review Cases Again";
+            btnStart.onclick = () => location.reload();
+            
+            overlay.classList.remove('hidden');
+            overlay.classList.add('flex');
+            
+            setTimeout(() => {
+                document.getElementById('modal-content').classList.remove('scale-95');
+                document.getElementById('modal-content').classList.add('scale-100');
+            }, 50);
+        }
+
+        // Boot
+        window.onload = init;
+
+    </script>
+</body>
+</html>
